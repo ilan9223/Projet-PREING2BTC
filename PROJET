@@ -1,0 +1,219 @@
+"""CY-Antibio-Tech: reads a lab CSV file and creates 3 CSV files and 3 graphs."""
+import csv
+import math
+import os
+from random import randint
+import matplotlib.pyplot as plt
+
+# White background and black text for all the graphs
+plt.style.use("default")
+
+# Folders (they are in the folder where the program is started)
+BASE_FOLDER = os.getcwd()
+INPUT_FOLDER = os.path.join(BASE_FOLDER, "input")
+OUTPUT_FOLDER = os.path.join(BASE_FOLDER, "output")
+IMAGES_FOLDER = os.path.join(BASE_FOLDER, "images")
+
+FECAL_SITE = "colon"   # value of sample_site for the feces
+BOXPLOT_AGE = 21       # age of the mice days) for the caecum and ileum
+Y_LABEL = "log10(live bacteria / wet g)"
+
+
+def get_color(treatment):
+    """Return red for the antibiotic group and blue for the other group."""
+    name = treatment.lower()
+    if name.startswith("antibio") or name == "abx":
+        return "red"
+    return "blue"
+
+
+def save_csv(file_name, columns, rows):
+    """Write the rows in a CSV file of the output folder."""
+    with open(os.path.join(OUTPUT_FOLDER, file_name), "w", newline="",
+              encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(columns)
+        for row in rows:
+            line = []
+            for column in columns:
+                line.append(row[column])
+            writer.writerow(line)
+
+
+def draw_boxplot(rows, title, image_name):
+    """Draw one box for each treatment and show all the samples."""
+    # List of the treatments
+    treatments = []
+    for row in rows:
+        if row["treatment"] not in treatments:
+            treatments.append(row["treatment"])
+    treatments.sort()
+
+    if len(treatments) == 0:
+        print("No data found for " + title + ", graph not created.")
+        return
+
+    # List of values for each treatment
+    box_values = []
+    for treatment in treatments:
+        values = []
+        for row in rows:
+            if row["treatment"] == treatment:
+                values.append(row["log_counts"])
+        box_values.append(values)
+
+    figure, axes = plt.subplots(figsize=(7, 6))
+    boxes = axes.boxplot(box_values, patch_artist=True, showfliers=False)
+
+    for i in range(len(treatments)):
+        color = get_color(treatments[i])
+        boxes["boxes"][i].set_facecolor(color)
+        boxes["boxes"][i].set_alpha(0.3)
+
+        # Show the samples (random shift on x to see all the points)
+        x_values = []
+        for value in box_values[i]:
+            x_values.append(i + 1 + randint(-10, 10) / 100)
+        axes.scatter(x_values, box_values[i], color=color, alpha=0.8,
+                     label=treatments[i])
+
+    axes.set_xticks(range(1, len(treatments) + 1))
+    axes.set_xticklabels(treatments)
+    axes.set_title(title + " live bacteria (mouse age "
+                   + str(BOXPLOT_AGE) + " days)")
+    axes.set_xlabel("Treatment")
+    axes.set_ylabel(Y_LABEL)
+    axes.legend()
+    axes.grid(axis="y")
+    figure.tight_layout()
+    figure.savefig(os.path.join(IMAGES_FOLDER, image_name), dpi=150,
+                   facecolor="white")
+    plt.close(figure)
+
+
+def main():
+    """Read the CSV file, save the filtered data and draw the graphs."""
+    # Create the folders if they do not exist
+    for folder in [INPUT_FOLDER, OUTPUT_FOLDER, IMAGES_FOLDER]:
+        if not os.path.exists(folder):
+            os.mkdir(folder)
+
+    # Find the CSV file in the input folder
+    csv_files = []
+    for name in os.listdir(INPUT_FOLDER):
+        if name.endswith(".csv"):
+            csv_files.append(name)
+    if len(csv_files) != 1:
+        print("Put exactly one CSV file in this folder: " + INPUT_FOLDER)
+        return
+
+    # Read the CSV file (the separator is ; or , )
+    with open(os.path.join(INPUT_FOLDER, csv_files[0]), newline="",
+              encoding="utf-8-sig") as file:
+        if ";" in file.readline():
+            separator = ";"
+        else:
+            separator = ","
+        file.seek(0)
+        reader = csv.reader(file, delimiter=separator)
+        header = next(reader)  # first line: the names of the columns
+        lines = list(reader)
+
+    # Find the position of each column we need
+    for i in range(len(header)):
+        name = header[i].lower()
+        if name == "mouse_id":
+            mouse_index = i
+        if name == "treatment":
+            treatment_index = i
+        if name == "experimental_day":
+            day_index = i
+        if name == "mouse_age_days":
+            age_index = i
+        if name == "sample_site":
+            site_index = i
+        if name.startswith("counts_live_bacteria"):
+            counts_index = i
+
+    # Sort the lines: fecal caecum and ileum
+    fecal = []
+    caecum = []
+    ileum = []
+    for line in lines:
+        site = line[site_index].lower()
+        age = float(line[age_index])
+        counts = float(line[counts_index])
+        row = {
+            "mouse_id": line[mouse_index],
+            "treatment": line[treatment_index],
+            "experimental_day": int(float(line[day_index])),
+            "counts_live_bacteria": counts,
+            "log_counts": math.log10(counts)
+        }
+        if site == FECAL_SITE:
+            fecal.append(row)
+        if site == "caecum" and age == BOXPLOT_AGE:
+            caecum.append(row)
+        if site == "ileum" and age == BOXPLOT_AGE:
+            ileum.append(row)
+
+    # Save the 3 CSV files
+    save_csv("fecal_data.csv", ["mouse_id", "treatment", "experimental_day",
+                                "counts_live_bacteria"], fecal)
+    save_csv("caecum_data.csv", ["treatment", "counts_live_bacteria"], caecum)
+    save_csv("ileum_data.csv", ["treatment", "counts_live_bacteria"], ileum)
+
+    # Graph 1: fecal bacteria over the days
+    figure, axes = plt.subplots(figsize=(9, 6))
+
+    # List of the treatments and sorted list of the days
+    treatments = []
+    days = []
+    for row in fecal:
+        if row["treatment"] not in treatments:
+            treatments.append(row["treatment"])
+        if row["experimental_day"] not in days:
+            days.append(row["experimental_day"])
+    days.sort()
+
+    for treatment in treatments:
+        color = get_color(treatment)
+
+        # Mean, minimum and maximum for each day
+        group_days = []
+        means = []
+        minimums = []
+        maximums = []
+        for day in days:
+            values = []
+            for row in fecal:
+                if row["treatment"] == treatment and row["experimental_day"] == day:
+                    values.append(row["log_counts"])
+            if len(values) > 0:
+                group_days.append(day)
+                means.append(sum(values) / len(values))
+                minimums.append(min(values))
+                maximums.append(max(values))
+
+        axes.fill_between(group_days, minimums, maximums, color=color,
+                          alpha=0.2)
+        axes.plot(group_days, means, color=color, marker="o", linewidth=2,
+                  label=treatment + " (mean)")
+
+    axes.set_title("Fecal live bacteria")
+    axes.set_xlabel("Experimental day (0 = day 21 of life)")
+    axes.set_ylabel(Y_LABEL)
+    axes.legend()
+    axes.grid(True)
+    figure.tight_layout()
+    figure.savefig(os.path.join(IMAGES_FOLDER, "fecal_plot.png"), dpi=150,
+                   facecolor="white")
+    plt.close(figure)
+
+    # Graphs 2 and 3: boxplots
+    draw_boxplot(caecum, "Caecum", "caecum_boxplot.png")
+    draw_boxplot(ileum, "Ileum", "ileum_boxplot.png")
+    print("The CSV files and graphs have been created.")
+
+
+main()
